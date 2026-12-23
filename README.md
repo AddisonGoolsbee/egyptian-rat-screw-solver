@@ -43,27 +43,37 @@ You can see that a card is a J, Q or K before you can tell which. Slower than bl
 
 It can only work if there's a J, Q or K in the top two cards. Then a picture is a slap 27% of the time (3 of 11), or 60% with two different ones on top (6 of 10). Blind is 12%.
 
-Against someone who only reacts, with a J, Q or K in the top two:
+### The table
 
-| | they flip | you flip |
-|---|---|---|
-| J, or last chance | blind | picture, blind at 19+ |
-| two different pictures on top | picture | picture |
-| Q | picture at 3+, blind at 5+ | picture, blind at 15+ |
-| K | picture at 4+, blind at 8+ | picture, blind at 12+ |
-| A on a picture | picture, blind at 8+ | picture, blind at 9+ |
+Against someone who only reacts. Auto is blind, 5+ is points in the pile with the top cards counted.
 
-None in the top two: use the blind table.
+You placed it, they flip:
 
-You flipping is the good case. If a picture lands and it isn't a slap, you just answered them, so the pile is probably yours and so is your burned card. When they flip, a picture means they just answered you.
+| | 1st flip | 2nd | 3rd | 4th |
+|---|---|---|---|---|
+| J | auto | | | |
+| Q | react, auto at 5+ | auto | | |
+| K | react | react, auto at 7+ | react, auto at 5+ | |
+| A | react | react, auto at 7+ | react, auto at 7+ | react, auto at 5+ |
 
-Against someone who slaps blind well, picture slaps are close to useless, their hand is already down. Go back to the blind table. `pictures` prints both cases for every spot.
+If it's on top of a different face card, the 1st flip changes: J on anything and Q on A are auto, everything else is picture.
+
+With 3 cards or fewer in your hand, don't auto on your Q, K or A.
+
+They placed it, you flip: picture if there's a J, Q or K in the top two, otherwise react. Never auto.
+
+This wins 86.2% against `react` at equal speed (`table`). `rows` swaps one row at a time and shows what each is worth. The solver's own thresholds have more switches in them (auto at 19+ on their J and so on) and do worse, 85.2%. It ignores hand size and what's already been used up, so it autos a bit too early.
+
+You flipping is the good case for pictures. If a picture lands and it isn't a slap, you just answered them, so the pile is probably yours and so is your burned card. When they flip, a picture means they just answered you.
+
+Against someone who slaps blind well, picture slaps are close to useless, their hand is already down. This table only gets 39.9% against `ev`. Go back to the blind table. `pictures` prints both cases for every spot.
 
 | | vs react | vs ev |
 |---|---|---|
 | ev (blind or react) | 75.5 | 50 |
 | picture (picture or react) | 81.1 | 27.8 |
-| snaprule (table above) | 85.0 | 44.8 |
+| table (above) | 86.2 | 39.9 |
+| snaprule (older short version) | 85.0 | 44.8 |
 | snap (exact, expects a reactor) | 84.5 | 47.5 |
 | nash (exact, expects someone as good) | 76.4 | 51.7 |
 
@@ -159,6 +169,7 @@ ers matrix
 ers sweep
 ers check
 ers values
+ers rows --theirs           # what each row of the table is worth
 ers watch ev react          # read one game
 ```
 

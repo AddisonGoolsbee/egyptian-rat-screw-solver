@@ -87,7 +87,7 @@ fn cards_are_never_lost() {
     ];
     let bots = [
         "always", "ev", "count", "memory", "rule", "flat8", "cards", "picture", "snap", "snaprule",
-        "nash", "react",
+        "table", "nash", "react",
     ];
     for (seed, (a, b)) in bots
         .iter()

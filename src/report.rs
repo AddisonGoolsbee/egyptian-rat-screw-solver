@@ -1,4 +1,4 @@
-use crate::bot::{Bot, Info, Matchup, Plan, Speed};
+use crate::bot::{Bot, Info, Matchup, NO, Plan, Speed, Table};
 use crate::game::{Event, Game, chances, name, picture};
 use crate::odds::{Odds, Spot, points};
 use crate::rng::Rng;
@@ -159,6 +159,67 @@ pub fn pictures(ms: f64, burn: usize) {
         }
         for left in 1..=3 {
             row(7, 8, left);
+        }
+    }
+}
+
+/// Win % against `react` for the written table with one row swapped, minus the table as written.
+pub fn rows(theirs: bool, burn: usize, games: u64, seed: u64) {
+    let play = |table: Table| {
+        let bot = Bot::Table(Box::leak(Box::new(table)));
+        sim::duel(
+            &pair((bot, EVEN), (Bot::React, EVEN), burn),
+            burn,
+            games,
+            seed,
+        )
+    };
+    let base = play(Table::written());
+    println!(
+        "table as written wins {:.2}% +- {:.2}\n",
+        base.rate() * 100.0,
+        base.error() * 100.0
+    );
+    let side = theirs as usize;
+    for rank in 11..=14u8 {
+        for row in 0..9 {
+            let written = Table::written().rows[side][rank as usize - 11][row];
+            if row == chances(rank) as usize || row > 4 + chances(rank) as usize && row > 5 {
+                continue;
+            }
+            let label = match row {
+                0 => "on a number".to_string(),
+                5 => "alone".to_string(),
+                1..=4 => format!("on {}", name(10 + row as u8)),
+                _ => format!("flip {}", row - 4),
+            };
+            print!(
+                "{} {label:<12} [{:>2} {:>2}]",
+                name(rank),
+                written[0],
+                written[1]
+            );
+            let mut tries = vec![[NO, NO], [NO, 0]];
+            for auto in [4, 6, 8, 10, 12, 15, 19] {
+                tries.push([NO, auto]);
+            }
+            if row != 7 && row != 8 && !(rank == 14 && (row == 0 || row >= 5)) {
+                tries.extend([NO, 5, 8, 12, 16, 20].map(|auto| [0, auto]));
+            }
+            for change in tries {
+                let mut table = Table::written();
+                table.rows[side][rank as usize - 11][row] = change;
+                let t = play(table);
+                let what = match change {
+                    [NO, NO] => "wait".to_string(),
+                    [NO, 0] => "auto".to_string(),
+                    [NO, a] => format!("wait/{a}"),
+                    [_, NO] => "pic".to_string(),
+                    [_, a] => format!("pic/{a}"),
+                };
+                print!("  {what} {:+.2}", (t.rate() - base.rate()) * 100.0);
+            }
+            println!();
         }
     }
 }

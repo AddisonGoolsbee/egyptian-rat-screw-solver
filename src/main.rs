@@ -36,6 +36,14 @@ enum Command {
         #[arg(long, default_value_t = 300.0)]
         ms: f64,
     },
+    /// Change one row of the slap table at a time and see what it does to the win rate
+    Rows {
+        /// Rows for their face card instead of yours
+        #[arg(long)]
+        theirs: bool,
+        #[arg(long, default_value_t = 600_000)]
+        games: u64,
+    },
     /// Win rate of bot A against bot B
     Duel {
         a: Bot,
@@ -112,6 +120,7 @@ fn main() {
             seed,
         ),
         Command::Pictures { ms } => report::pictures(ms, burn),
+        Command::Rows { theirs, games } => report::rows(theirs, burn, games, seed),
         Command::Matrix { games } => report::matrix(burn, games, seed),
         Command::Sweep { games } => report::sweep(burn, games, seed),
         Command::Check { games } => report::check(burn, games, seed),

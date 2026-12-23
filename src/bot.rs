@@ -1,4 +1,4 @@
-use crate::game::{Game, picture};
+use crate::game::{Game, Rank, chances, picture};
 use crate::odds::{SLOTS, Solver, Spot, equilibrium, points};
 use crate::rng::Rng;
 
@@ -73,6 +73,8 @@ pub enum Bot {
     Nash,
     /// The table version of `Snap`.
     SnapRule,
+    /// Follows the table in the README, row by row.
+    Table(&'static Table),
 }
 
 /// What a bot knows about the race before the game starts.
@@ -153,7 +155,10 @@ impl Bot {
         mixes: Option<&Mixes>,
         rng: &mut Rng,
     ) -> Plan {
-        if !matches!(self, Bot::Picture | Bot::Snap | Bot::Nash | Bot::SnapRule) {
+        if !matches!(
+            self,
+            Bot::Picture | Bot::Snap | Bot::Nash | Bot::SnapRule | Bot::Table(_)
+        ) {
             return if self.slaps_blind(game, me, matchup) {
                 Plan::Blind
             } else {
@@ -173,6 +178,9 @@ impl Bot {
             under,
         };
         let pile = pile_points(game);
+        if let Bot::Table(table) = self {
+            return table.plan(game, me, pile);
+        }
         if self == Bot::SnapRule {
             return snap_rule(spot, pile);
         }
@@ -223,7 +231,9 @@ impl Bot {
         };
         let has_cards = game.cards(me) > 0;
         match self {
-            Bot::React | Bot::Picture | Bot::Snap | Bot::Nash | Bot::SnapRule => false,
+            Bot::React | Bot::Picture | Bot::Snap | Bot::Nash | Bot::SnapRule | Bot::Table(_) => {
+                false
+            }
             Bot::Always => true,
             Bot::Flat(min) => has_cards && pile_points(game) >= min as f64,
             Bot::Rule => has_cards && pile_points(game) >= rule(i_flip, left),
@@ -280,6 +290,67 @@ fn rule(i_flip: bool, left: u8) -> f64 {
     needs[left as usize]
 }
 
+/// Never.
+pub const NO: u8 = 99;
+
+/// Points where a picture slap starts and where auto takes over.
+/// Rows go by whose turn it is, the face card being answered, and then:
+/// 0 to 5 for its first flip with a number, J, Q, K, A or nothing under it, 6 to 8 for flips 2 to 4.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Table {
+    pub rows: [[[[u8; 2]; 9]; 4]; 2],
+    /// With this many cards or fewer, never auto on your own Q, K or A.
+    pub short: usize,
+}
+
+impl Table {
+    /// Started from `pictures`, then trimmed to what `rows` showed is worth remembering.
+    pub fn written() -> Self {
+        let wait = [NO, NO];
+        let pic = [0, NO];
+        let auto = [NO, 0];
+        let from = |points| [NO, points];
+        let yours = [
+            [auto, wait, auto, auto, auto, auto, wait, wait, wait],
+            [from(5), pic, wait, pic, auto, wait, auto, wait, wait],
+            [wait, pic, pic, wait, pic, wait, from(7), from(5), wait],
+            [wait, pic, pic, pic, wait, wait, from(7), from(7), from(5)],
+        ];
+        let theirs = [
+            [pic, wait, pic, pic, pic, pic, wait, wait, wait],
+            [pic, pic, wait, pic, pic, pic, pic, wait, wait],
+            [pic, pic, pic, wait, pic, pic, pic, wait, wait],
+            [wait, pic, pic, pic, wait, wait, wait, wait, wait],
+        ];
+        Table {
+            rows: [yours, theirs],
+            short: 3,
+        }
+    }
+
+    fn plan(&self, game: &Game, me: usize, pile: f64) -> Plan {
+        let i_flip = game.flipper() == me;
+        let ranks: Vec<Rank> = game.pile_ranks().collect();
+        let Some(at) = ranks.iter().rposition(|&r| chances(r) > 0) else {
+            return Plan::React;
+        };
+        let row = match (ranks.len() - 1 - at, at) {
+            (0, 0) => 5,
+            (0, _) => chances(ranks[at - 1]) as usize,
+            (failed, _) => 5 + failed,
+        };
+        let [picture_at, auto_at] = self.rows[i_flip as usize][ranks[at] as usize - 11][row];
+        let short = !i_flip && ranks[at] > 11 && game.cards(me) <= self.short;
+        if pile >= auto_at as f64 && !short {
+            Plan::Blind
+        } else if pile >= picture_at as f64 {
+            Plan::Picture
+        } else {
+            Plan::React
+        }
+    }
+}
+
 /// Short version of `pictures` against someone who only reacts.
 fn snap_rule(spot: Spot, pile: f64) -> Plan {
     let Spot {
@@ -328,13 +399,14 @@ impl std::str::FromStr for Bot {
             "cards" => Ok(Bot::Cards),
             "picture" => Ok(Bot::Picture),
             "snap" => Ok(Bot::Snap),
+            "table" => Ok(Bot::Table(Box::leak(Box::new(Table::written())))),
             "nash" => Ok(Bot::Nash),
             "snaprule" => Ok(Bot::SnapRule),
             "ev" => Ok(ev(Info::Top)),
             "count" => Ok(ev(Info::Pile)),
             "memory" => Ok(ev(Info::Perfect)),
             _ => Err(format!(
-                "unknown bot {s}, try react, always, flat7, rule, cards, picture, snap, nash, snaprule, ev, count or memory"
+                "unknown bot {s}, try react, always, flat7, rule, cards, picture, snap, nash, snaprule, table, ev, count or memory"
             )),
         }
     }
