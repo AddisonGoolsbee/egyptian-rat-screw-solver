@@ -37,6 +37,38 @@ Roughly, for a card that was just laid:
 
 This is for players with equal reactions. 50 ms slower, need 1 to 4 points less. 50 ms faster, need a lot more (21 on their J). Two card burns roughly double everything. `table --faster N` and `--burn 2` print exact numbers.
 
+### When to slap on a picture
+
+You can see that a card is a J, Q or K before you can tell which. Slower than blind, faster than a real reaction (300 ms vs 400 here, `--ms` changes it). It wins the race against a reaction 90% of the time.
+
+It can only work if there's a J, Q or K in the top two cards. Then a picture is a slap 27% of the time (3 of 11), or 60% with two different ones on top (6 of 10). Blind is 12%.
+
+Against someone who only reacts, with a J, Q or K in the top two:
+
+| | they flip | you flip |
+|---|---|---|
+| J, or last chance | blind | picture, blind at 19+ |
+| two different pictures on top | picture | picture |
+| Q | picture at 3+, blind at 5+ | picture, blind at 15+ |
+| K | picture at 4+, blind at 8+ | picture, blind at 12+ |
+| A on a picture | picture, blind at 8+ | picture, blind at 9+ |
+
+None in the top two: use the blind table.
+
+You flipping is the good case. If a picture lands and it isn't a slap, you just answered them, so the pile is probably yours and so is your burned card. When they flip, a picture means they just answered you.
+
+Against someone who slaps blind well, picture slaps are close to useless, their hand is already down. Go back to the blind table. `pictures` prints both cases for every spot.
+
+| | vs react | vs ev |
+|---|---|---|
+| ev (blind or react) | 75.5 | 50 |
+| picture (picture or react) | 81.1 | 27.8 |
+| snaprule (table above) | 85.0 | 44.8 |
+| snap (exact, expects a reactor) | 84.5 | 47.5 |
+| nash (exact, expects someone as good) | 76.4 | 51.7 |
+
+If you only see pictures 25 ms sooner, `snap` gets 76.8 against `react`. At 50 ms it's 80.2, at 150 ms 86.7.
+
 ### The math
 
 Slap blind when
@@ -46,7 +78,7 @@ edge * (hit * pile + landing) > lost * burn
 ```
 
 - `hit`, chance the next card is a slap. Two ranks work, 3 left of each, 50 unseen cards: 6/50 = 12%.
-- `edge`, how much more often blind wins the race than reacting. Equal players split reactions, so 100% - 50% = 0.5. It's still 0.5 if they slap blind too (50% - 0%), so at equal speed the answer doesn't depend on what they do.
+- `edge`, how much more often blind wins the race than reacting. Equal players split reactions, so 100% - 50% = 0.5. It's still 0.5 if they slap blind too (50% - 0%), so between blind and reacting, at equal speed, the answer doesn't depend on what they do. Picture slaps below change that.
 - `pile`, points in it now. `landing` is the points on the matching card times its chance.
 - `lost`, chance it's wrong and they end up with the pile. If you win the pile you get your burned card back, so a miss is only as expensive as the pile is likely to go to them.
 - `burn`, an average card is worth 1 point.
@@ -74,7 +106,7 @@ First version counted cards and it was wrong. `values` fits win rate on what's i
 | A | +3.7 | 1.9 |
 | 2 to 10 | -0.1 | 0.0 |
 
-Round to 6, 3, 2, 2, 0 and a deck is 52 points. Refit on games between the smart bots, the numbers barely move.
+Round to 6, 3, 2, 2, 0 and a deck is 52 points. K is a bit better than A, about 2.2 to 1.9: an ace gives them 4 chances to answer, a king 3. Refit on games between the smart bots, the numbers barely move.
 
 ### Bots
 
@@ -112,7 +144,7 @@ If you're clearly faster, just react.
 
 ### No neural net
 
-There's one yes/no choice per card and a formula for it. `sweep` makes the bot greedier or more careful than the formula says, and against itself nothing gains more than about 0.1 points. What beats it is memory, and that's bookkeeping.
+There's one choice per card (wait, picture, blind) and a formula for it. `sweep` makes the bot greedier or more careful than the formula says, and against itself nothing gains more than about 0.1 points. What beats it is memory, and that's bookkeeping.
 
 ### Use it
 
@@ -120,6 +152,7 @@ There's one yes/no choice per card and a formula for it. `sweep` makes the bot g
 cargo build --release
 alias ers=target/release/ers-engine
 
+ers pictures --ms 350       # you see pictures 50 ms sooner than full cards
 ers table --faster=-50      # thresholds if you're 50 ms slower
 ers duel ev react --ms-a 450 --ms-b 400
 ers matrix
@@ -133,5 +166,6 @@ ers watch ev react          # read one game
 
 - Blind slaps always land just after the card. No slapping too early.
 - Reactors never slap wrong and never miss a real one.
+- Pictures and blind slaps are never mistimed or misread. An ace never looks like a picture.
 - `ev` assumes the other player reacts. At equal speed that changes nothing, at unequal speeds a mind game is possible and isn't solved here.
 - The solver ignores hand sizes and treats the deck as 50 unseen cards every time.

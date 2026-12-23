@@ -1,10 +1,13 @@
-use crate::bot::{Bot, Info, Matchup, Speed};
-use crate::game::{Event, Game, chances, name};
-use crate::odds::{Odds, Spot};
+use crate::bot::{Bot, Info, Matchup, Plan, Speed};
+use crate::game::{Event, Game, chances, name, picture};
+use crate::odds::{Odds, Spot, points};
 use crate::rng::Rng;
 use crate::sim::{self, pair, spread};
 
-const EVEN: Speed = Speed { mean: 400.0 };
+const EVEN: Speed = Speed {
+    mean: 400.0,
+    picture: 300.0,
+};
 
 /// The top cards you'd typically see: a face card just played, or a number after a failed chance.
 fn typical(label_rank: u8, i_flip: bool, left: u8) -> Spot {
@@ -26,6 +29,7 @@ pub fn table(faster: f64, burn: usize) {
         EVEN,
         Speed {
             mean: EVEN.mean + faster,
+            picture: EVEN.picture + faster,
         },
     );
     let odds = |i_flip, left, rank| {
@@ -76,8 +80,91 @@ pub fn table(faster: f64, burn: usize) {
     }
 }
 
+/// The plan at every pile size, against someone who only reacts and against someone just as good.
+pub fn pictures(ms: f64, burn: usize) {
+    let speed = Speed {
+        picture: ms,
+        ..EVEN
+    };
+    let matchup = Matchup::new(speed, speed);
+    let burn = burn as f64;
+    println!(
+        "first on a real slap, against a reaction: picture {:.0}%, blind {:.0}%",
+        matchup.race[1][0] * 100.0,
+        matchup.race[2][0] * 100.0
+    );
+    println!("wait = react, pic = slap on any J Q K, blind = slap with the card, a/b = mix them");
+    println!("numbers are points in the pile, top cards included");
+    for (title, smart) in [
+        ("they only react", false),
+        ("they play as well as you", true),
+    ] {
+        println!(
+            "\n{title}\n\n{:<14}{:>5}  {:<44}they flip",
+            "top on under", "left", "you flip"
+        );
+        let plan = |spot: Spot, pile: f64| {
+            if smart {
+                return matchup.mix(spot, pile, burn);
+            }
+            let game = matchup.solver.standoff(spot, pile, burn, &matchup.race);
+            let best = (0..3)
+                .rev()
+                .max_by(|&a, &b| game[a][0].total_cmp(&game[b][0]))
+                .unwrap();
+            std::array::from_fn(|i| (i == best) as u8 as f64)
+        };
+        let ranges = |spot: Spot| {
+            let least = (points(spot.top) + points(spot.under)) as usize;
+            let mut out: Vec<(usize, String)> = vec![];
+            for pile in least..=30 {
+                let mix = plan(spot, pile as f64);
+                let names: Vec<&str> = ["wait", "pic", "blind"]
+                    .into_iter()
+                    .zip(mix)
+                    .filter(|m| m.1 > 0.01)
+                    .map(|m| m.0)
+                    .collect();
+                let label = names.join("/");
+                if out.last().is_none_or(|o| o.1 != label) {
+                    out.push((pile, label));
+                }
+            }
+            out.iter()
+                .map(|(from, label)| format!("{from}+ {label}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let row = |top, under, left| {
+            let spot = |i_flip| Spot {
+                i_flip,
+                left,
+                top,
+                under,
+            };
+            println!(
+                "{:<14}{left:>5}  {:<44}{}",
+                format!("{} on {}", name(top), name(under)),
+                ranges(spot(true)),
+                ranges(spot(false))
+            );
+        };
+        for top in 11..=14 {
+            for under in [7, 11, 12, 13, 14].into_iter().filter(|&u| u != top) {
+                row(top, under, chances(top));
+            }
+        }
+        for under in 12..=14 {
+            row(7, under, chances(under) - 1);
+        }
+        for left in 1..=3 {
+            row(7, 8, left);
+        }
+    }
+}
+
 pub fn duel(a: (Bot, Speed), b: (Bot, Speed), burn: usize, games: u64, seed: u64) {
-    let t = sim::duel(&pair(a, b), burn, games, seed);
+    let t = sim::duel(&pair(a, b, burn), burn, games, seed);
     println!(
         "A wins {:.2}% +- {:.2} over {} games, {:.0} flips each, {} draws",
         t.rate() * 100.0,
@@ -99,7 +186,7 @@ pub fn matrix(burn: usize, games: u64, seed: u64) {
     for a in bots {
         print!("{a:<8}");
         for b in bots {
-            let players = pair((a.parse().unwrap(), EVEN), (b.parse().unwrap(), EVEN));
+            let players = pair((a.parse().unwrap(), EVEN), (b.parse().unwrap(), EVEN), burn);
             print!(
                 "{:>8.2}",
                 sim::duel(&players, burn, games, seed).rate() * 100.0
@@ -123,7 +210,7 @@ pub fn sweep(burn: usize, games: u64, seed: u64) {
             },
             EVEN,
         );
-        let against = |b| sim::duel(&pair(me, (b, EVEN)), burn, games, seed);
+        let against = |b| sim::duel(&pair(me, (b, EVEN), burn), burn, games, seed);
         let (react, ev) = (
             against(Bot::React),
             against(Bot::Ev {
@@ -150,7 +237,7 @@ struct Seen {
 type Part = ([[Seen; 5]; 2], [Seen; 2]);
 
 pub fn check(burn: usize, games: u64, seed: u64) {
-    let players = pair((Bot::React, EVEN), (Bot::React, EVEN));
+    let players = pair((Bot::React, EVEN), (Bot::React, EVEN), burn);
     let solver = &players[0].matchup.solver;
     let parts: Vec<Part> = spread(games, |first, count| {
         let mut chance = [[Seen::default(); 5]; 2];
@@ -240,7 +327,7 @@ pub fn check(burn: usize, games: u64, seed: u64) {
 /// Least squares of winning the game on how many numbers, J, Q, K and A you hold when a pile starts.
 pub fn values(bot: Bot, burn: usize, games: u64, seed: u64) {
     const N: usize = 6;
-    let players = pair((bot, EVEN), (bot, EVEN));
+    let players = pair((bot, EVEN), (bot, EVEN), burn);
     let parts = spread(games, |first, count| {
         let mut sums = [[0.0f64; N + 1]; N];
         for g in first..first + count {
@@ -298,19 +385,20 @@ pub fn values(bot: Bot, burn: usize, games: u64, seed: u64) {
 }
 
 pub fn watch(a: Bot, b: Bot, burn: usize, seed: u64) {
-    let players = pair((a, EVEN), (b, EVEN));
+    let players = pair((a, EVEN), (b, EVEN), burn);
     let mut rng = Rng::new(seed);
     let mut game = Game::deal(2, burn, &mut rng);
     while game.winner().is_none() {
         let flipper = game.flipper();
         let (card, slaps, event) = sim::step(&mut game, &players, &mut rng);
         let mut line = format!("{} flips {}", ["A", "B"][flipper], name(card));
-        for (p, blind) in slaps {
-            line += &format!(
-                ", {} slaps{}",
-                ["A", "B"][p],
-                if blind { " blind" } else { "" }
-            );
+        for (p, plan) in slaps {
+            let how = match plan {
+                Plan::Blind => " blind",
+                Plan::Picture if picture(card) => " on the picture",
+                _ => "",
+            };
+            line += &format!(", {} slaps{how}", ["A", "B"][p]);
         }
         match event {
             Event::Continue => {}

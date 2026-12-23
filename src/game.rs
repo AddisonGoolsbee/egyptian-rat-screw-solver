@@ -10,6 +10,11 @@ pub fn chances(rank: Rank) -> u8 {
     rank.saturating_sub(10)
 }
 
+/// Has a person on it. Aces don't.
+pub fn picture(rank: Rank) -> bool {
+    (11..=13).contains(&rank)
+}
+
 pub fn name(rank: Rank) -> char {
     b"??23456789TJQKA"[rank as usize] as char
 }

@@ -1,5 +1,5 @@
-use crate::bot::{Bot, Matchup, Speed};
-use crate::game::{Event, Game, Rank};
+use crate::bot::{Bot, Matchup, Mixes, Plan, Speed};
+use crate::game::{Event, Game, Rank, picture};
 use crate::rng::Rng;
 
 /// Games this long are thrown out as draws.
@@ -9,46 +9,45 @@ pub struct Player {
     pub bot: Bot,
     pub speed: Speed,
     pub matchup: Matchup,
+    pub mixes: Option<Mixes>,
 }
 
-pub fn pair(a: (Bot, Speed), b: (Bot, Speed)) -> [Player; 2] {
-    let player = |me: (Bot, Speed), them: (Bot, Speed)| Player {
-        bot: me.0,
-        speed: me.1,
-        matchup: Matchup::new(me.1, them.1),
+pub fn pair(a: (Bot, Speed), b: (Bot, Speed), burn: usize) -> [Player; 2] {
+    let player = |me: (Bot, Speed), them: (Bot, Speed)| {
+        let matchup = Matchup::new(me.1, them.1);
+        Player {
+            bot: me.0,
+            speed: me.1,
+            mixes: (me.0 == Bot::Nash).then(|| Mixes::new(&matchup, burn)),
+            matchup,
+        }
     };
     [player(a, b), player(b, a)]
 }
 
-/// One card: everyone picks blind or not, it lands, hands come down.
+/// One card: everyone picks a plan, it lands, hands come down.
 pub fn step(
     game: &mut Game,
     players: &[Player],
     rng: &mut Rng,
-) -> (Rank, Vec<(usize, bool)>, Event) {
-    let blind: Vec<bool> = players
+) -> (Rank, Vec<(usize, Plan)>, Event) {
+    let plans: Vec<Plan> = players
         .iter()
         .enumerate()
-        .map(|(i, p)| p.bot.slaps_blind(game, i, &p.matchup))
+        .map(|(i, p)| p.bot.plan(game, i, &p.matchup, p.mixes.as_ref(), rng))
         .collect();
     let card = game.flip();
     let real = game.slappable();
-    let mut slaps: Vec<(f64, usize, bool)> = players
-        .iter()
-        .enumerate()
-        .filter(|&(i, _)| blind[i] || real)
-        .map(|(i, p)| {
-            (
-                if blind[i] {
-                    p.speed.blind(rng)
-                } else {
-                    p.speed.react(rng)
-                },
-                i,
-                blind[i],
-            )
-        })
-        .collect();
+    let mut slaps: Vec<(f64, usize, Plan)> = vec![];
+    for (i, (player, plan)) in players.iter().zip(plans).enumerate() {
+        let time = match plan {
+            Plan::Blind => player.speed.blind(rng),
+            Plan::Picture if picture(card) => player.speed.picture(rng),
+            _ if real => player.speed.react(rng),
+            _ => continue,
+        };
+        slaps.push((time, i, plan));
+    }
     slaps.sort_by(|a, b| a.0.total_cmp(&b.0));
     let order: Vec<usize> = slaps.iter().map(|s| s.1).collect();
     let event = game.resolve(&order);

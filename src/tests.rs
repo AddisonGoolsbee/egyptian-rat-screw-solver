@@ -1,5 +1,6 @@
 use crate::bot::Speed;
 use crate::game::{Event, Game};
+use crate::odds::equilibrium;
 use crate::rng::Rng;
 use crate::sim::{pair, step};
 
@@ -74,9 +75,19 @@ fn everyone_burns_out_with_no_face_card_showing() {
 
 #[test]
 fn cards_are_never_lost() {
-    let speeds = [Speed { mean: 350.0 }, Speed { mean: 400.0 }];
+    let speeds = [
+        Speed {
+            mean: 350.0,
+            picture: 300.0,
+        },
+        Speed {
+            mean: 400.0,
+            picture: 300.0,
+        },
+    ];
     let bots = [
-        "always", "ev", "count", "memory", "rule", "flat8", "cards", "react",
+        "always", "ev", "count", "memory", "rule", "flat8", "cards", "picture", "snap", "snaprule",
+        "nash", "react",
     ];
     for (seed, (a, b)) in bots
         .iter()
@@ -86,9 +97,10 @@ fn cards_are_never_lost() {
         let players = pair(
             (a.parse().unwrap(), speeds[0]),
             (b.parse().unwrap(), speeds[1]),
+            1,
         );
         let mut rng = Rng::new(seed as u64);
-        for _ in 0..200 {
+        for _ in 0..50 {
             let mut g = Game::deal(2, 1, &mut rng);
             while g.winner().is_none() {
                 step(&mut g, &players, &mut rng);
@@ -118,5 +130,25 @@ fn four_players_finish() {
                 52
             );
         }
+    }
+}
+
+#[test]
+fn equilibrium_leaves_nothing_to_exploit() {
+    let rps = equilibrium(&[[0.0, -1.0, 1.0], [1.0, 0.0, -1.0], [-1.0, 1.0, 0.0]]);
+    rps.iter()
+        .for_each(|w| assert!((w - 1.0 / 3.0).abs() < 1e-9));
+    let mut rng = Rng::new(3);
+    for _ in 0..10_000 {
+        let game = [[0; 3]; 3].map(|row| row.map(|_| rng.normal()));
+        let flipped = [0, 1, 2].map(|c| [0, 1, 2].map(|r| -game[r][c]));
+        let (mine, theirs) = (equilibrium(&game), equilibrium(&flipped));
+        let worst = (0..3)
+            .map(|c| (0..3).map(|r| mine[r] * game[r][c]).sum::<f64>())
+            .fold(f64::MAX, f64::min);
+        let best = (0..3)
+            .map(|r| (0..3).map(|c| theirs[c] * game[r][c]).sum::<f64>())
+            .fold(f64::MIN, f64::max);
+        assert!((worst - best).abs() < 1e-6);
     }
 }

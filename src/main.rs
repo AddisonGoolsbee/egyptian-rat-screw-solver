@@ -30,6 +30,12 @@ enum Command {
         #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
         faster: f64,
     },
+    /// When to slap on any J, Q or K before you can tell which one it is
+    Pictures {
+        /// ms to see that it's a picture. A full reaction is 400
+        #[arg(long, default_value_t = 300.0)]
+        ms: f64,
+    },
     /// Win rate of bot A against bot B
     Duel {
         a: Bot,
@@ -38,6 +44,9 @@ enum Command {
         ms_a: f64,
         #[arg(long, default_value_t = 400.0)]
         ms_b: f64,
+        /// How many ms faster both of you see that it's a picture than which one
+        #[arg(long, default_value_t = 100.0)]
+        picture_gain: f64,
         #[arg(long, default_value_t = 1_000_000)]
         games: u64,
     },
@@ -81,14 +90,28 @@ fn main() {
             b,
             ms_a,
             ms_b,
+            picture_gain,
             games,
         } => report::duel(
-            (a, Speed { mean: ms_a }),
-            (b, Speed { mean: ms_b }),
+            (
+                a,
+                Speed {
+                    mean: ms_a,
+                    picture: ms_a - picture_gain,
+                },
+            ),
+            (
+                b,
+                Speed {
+                    mean: ms_b,
+                    picture: ms_b - picture_gain,
+                },
+            ),
             burn,
             games,
             seed,
         ),
+        Command::Pictures { ms } => report::pictures(ms, burn),
         Command::Matrix { games } => report::matrix(burn, games, seed),
         Command::Sweep { games } => report::sweep(burn, games, seed),
         Command::Check { games } => report::check(burn, games, seed),

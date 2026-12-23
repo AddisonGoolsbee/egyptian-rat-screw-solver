@@ -1,4 +1,4 @@
-use crate::game::{RANKS, Rank, chances};
+use crate::game::{RANKS, Rank, chances, picture};
 
 /// What a card is worth, in average cards. Rounded from `values`. A deck adds up to 52.
 pub fn points(rank: Rank) -> f64 {
@@ -21,7 +21,23 @@ pub struct Spot {
 }
 
 impl Spot {
-    fn slot(self) -> usize {
+    pub fn all() -> impl Iterator<Item = Spot> {
+        let ranks = || std::iter::once(0).chain(RANKS);
+        [false, true].into_iter().flat_map(move |i_flip| {
+            (0..5).flat_map(move |left| {
+                ranks().flat_map(move |under| {
+                    RANKS.filter(move |&t| t != under).map(move |top| Spot {
+                        i_flip,
+                        left,
+                        top,
+                        under,
+                    })
+                })
+            })
+        })
+    }
+
+    pub fn slot(self) -> usize {
         ((self.i_flip as usize * 5 + self.left as usize) * 15 + self.under as usize) * 15
             + self.top as usize
     }
@@ -89,6 +105,9 @@ impl Odds {
     }
 }
 
+/// `Spot::slot` is always below this.
+pub const SLOTS: usize = 2 * 5 * 15 * 15;
+
 /// Chance that I end up with the current pile, for every spot.
 pub struct Solver {
     win: Vec<f64>,
@@ -98,29 +117,15 @@ impl Solver {
     /// `race` is my chance of winning a slap when both players react.
     pub fn new(race: f64) -> Self {
         let mut solver = Solver {
-            win: vec![0.5; 2 * 5 * 15 * 15],
+            win: vec![0.5; SLOTS],
         };
-        let ranks = || std::iter::once(0).chain(RANKS);
         loop {
             let mut change = 0.0f64;
-            for i_flip in [false, true] {
-                for left in 0..5 {
-                    for under in ranks() {
-                        for top in RANKS.filter(|&t| t != under) {
-                            let spot = Spot {
-                                i_flip,
-                                left,
-                                top,
-                                under,
-                            };
-                            let weights = spot.fresh_deck();
-                            let odds = solver.odds(spot, &weights);
-                            let value = odds.hit * race + 1.0 - odds.hit - odds.lost;
-                            let old = std::mem::replace(&mut solver.win[spot.slot()], value);
-                            change = change.max((value - old).abs());
-                        }
-                    }
-                }
+            for spot in Spot::all() {
+                let odds = solver.odds(spot, &spot.fresh_deck());
+                let value = odds.hit * race + 1.0 - odds.hit - odds.lost;
+                let old = std::mem::replace(&mut solver.win[spot.slot()], value);
+                change = change.max((value - old).abs());
             }
             if change < 1e-12 {
                 return solver;
@@ -132,15 +137,55 @@ impl Solver {
         self.win[spot.slot()]
     }
 
+    /// Points I get for each of my plans (rows) against each of theirs, in `Plan` order.
+    /// `race` is how often I win a real slap for each pair of plans.
+    pub fn standoff(
+        &self,
+        spot: Spot,
+        pile: f64,
+        burn: f64,
+        race: &[[f64; 3]; 3],
+    ) -> [[f64; 3]; 3] {
+        let weights = spot.fresh_deck();
+        let total: f64 = weights.iter().sum();
+        let mut game = [[0.0; 3]; 3];
+        for r in RANKS {
+            let p = weights[r as usize] / total;
+            let early = [false, picture(r), true];
+            // On anything but a picture, planning for one is the same as reacting.
+            let speed = |plan: usize| if early[plan] { plan } else { 0 };
+            for (mine, row) in game.iter_mut().enumerate() {
+                for (theirs, cell) in row.iter_mut().enumerate() {
+                    if spot.is_slap(r) {
+                        *cell += p * (pile + points(r)) * race[speed(mine)][speed(theirs)];
+                        continue;
+                    }
+                    let win = match spot.after(r) {
+                        Ok(next) => self.win(next),
+                        Err(won) => won as u8 as f64,
+                    };
+                    *cell -= p * burn * (1.0 - win) * early[mine] as u8 as f64;
+                    *cell += p * burn * win * early[theirs] as u8 as f64;
+                }
+            }
+        }
+        game
+    }
+
     /// `weights` is how likely each rank is to come next. It needn't sum to 1.
     pub fn odds(&self, spot: Spot, weights: &[f64; 15]) -> Odds {
+        self.odds_if(spot, weights, |_| true)
+    }
+
+    /// The same, counting only cards where `slaps` is true. The rest are left for a normal reaction.
+    pub fn odds_if(&self, spot: Spot, weights: &[f64; 15], slaps: fn(Rank) -> bool) -> Odds {
         let total: f64 = weights.iter().sum();
         let mut odds = Odds {
             hit: 0.0,
             landing: 0.0,
             lost: 0.0,
         };
-        for r in RANKS {
+        for r in RANKS.filter(|&r| slaps(r)) {
             let p = weights[r as usize] / total;
             if spot.is_slap(r) {
                 odds.hit += p;
@@ -154,4 +199,65 @@ impl Solver {
         }
         odds
     }
+}
+
+/// Best mix of rows in a 3x3 zero sum game where rows want the number high.
+pub fn equilibrium(game: &[[f64; 3]; 3]) -> [f64; 3] {
+    const SETS: [&[usize]; 7] = [&[0], &[1], &[2], &[0, 1], &[0, 2], &[1, 2], &[0, 1, 2]];
+    for rows in SETS {
+        for cols in SETS.into_iter().filter(|c| c.len() == rows.len()) {
+            let mine = level(rows, cols, |r, c| game[r][c]);
+            let theirs = level(cols, rows, |c, r| game[r][c]);
+            let (Some((mine, value)), Some((theirs, _))) = (mine, theirs) else {
+                continue;
+            };
+            let safe =
+                (0..3).all(|c| (0..3).map(|r| mine[r] * game[r][c]).sum::<f64>() > value - 1e-9);
+            let capped =
+                (0..3).all(|r| (0..3).map(|c| theirs[c] * game[r][c]).sum::<f64>() < value + 1e-9);
+            if safe && capped {
+                return mine;
+            }
+        }
+    }
+    unreachable!("every zero sum game has an equilibrium")
+}
+
+/// Weights on `mix` that make every column in `against` pay the same, and what it pays.
+fn level(
+    mix: &[usize],
+    against: &[usize],
+    pay: impl Fn(usize, usize) -> f64,
+) -> Option<([f64; 3], f64)> {
+    let n = mix.len();
+    let mut m = [[0.0; 5]; 4];
+    for (i, &c) in against.iter().enumerate() {
+        for (j, &r) in mix.iter().enumerate() {
+            m[i][j] = pay(r, c);
+        }
+        m[i][n] = -1.0;
+    }
+    m[n][..n].fill(1.0);
+    m[n][n + 1] = 1.0;
+    for i in 0..=n {
+        let pivot = (i..=n).max_by(|&a, &b| m[a][i].abs().total_cmp(&m[b][i].abs()))?;
+        m.swap(i, pivot);
+        if m[i][i].abs() < 1e-12 {
+            return None;
+        }
+        let row = m[i];
+        for k in (0..=n).filter(|&k| k != i) {
+            let f = m[k][i] / row[i];
+            m[k].iter_mut().zip(row).for_each(|(x, y)| *x -= f * y);
+        }
+    }
+    let solved = |i: usize| m[i][n + 1] / m[i][i];
+    let mut weights = [0.0; 3];
+    for (j, &r) in mix.iter().enumerate() {
+        weights[r] = solved(j);
+    }
+    weights
+        .iter()
+        .all(|&w| w > -1e-9)
+        .then(|| (weights, solved(n)))
 }
